@@ -33,4 +33,4 @@ Baseveo's Go gateway, the only publicly exposed service. How it works and how to
 - Never forward an `X-Baseveo-*` header coming from the client: services rely on them to know the caller.
 - A request whose session cannot be checked is answered 503, never forwarded as `anon`.
 - Each route sends the secret of its own service only (`X-Baseveo-Gateway-Secret`), set in `Rewrite` on the outgoing request, so a `Connection` header cannot remove it.
-- `github.com/baseveo/baseveo-go` (access tokens, error bodies, readiness, request identifiers) is vendored in `vendor/`: after a new tag, `go get github.com/baseveo/baseveo-go@<tag> && go mod tidy && go mod vendor`.
+- `github.com/baseveo/baseveo-go` (access tokens, error bodies, readiness, request identifiers) is a Go module like the others, and `vendor/` is not committed: after a new tag, `go get github.com/baseveo/baseveo-go@<tag> && go mod tidy`.
