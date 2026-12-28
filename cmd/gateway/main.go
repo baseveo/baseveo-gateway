@@ -165,6 +165,8 @@ func routes(settings config.Config) []proxy.Route {
 			KeylessReadPrefixes: []string{"/storage/v1/public", "/storage/v1/sign"}, KeylessUploadPrefixes: []string{"/storage/v1/upload/sign"},
 			// Longer, for large file uploads.
 			BodyReadTimeout: settings.StorageBodyReadTimeout,
+			// Longer too: with a bucket, storage answers once it has sent the whole file there.
+			Transport: proxy.NewTransport(settings.StorageUpstreamTimeout),
 		},
 		{Prefix: "/meta/v1", Disabled: !settings.Profile.Runs(config.Meta), Upstream: settings.Upstreams.Meta, Secret: settings.ServiceSecrets.Meta, RequiredRole: apikey.RoleServiceRole, BodyReadTimeout: settings.BodyReadTimeout},
 		{
