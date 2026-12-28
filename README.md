@@ -100,7 +100,7 @@ Error format: `{"error", "message"}`, plus `reason`, `parameter` and `expected` 
 | 403 | `forbidden` | `role_not_allowed` | `expected` gives the required role |
 | 408 | `request_timeout` | `body_too_slow` | the request body did not arrive within `BODY_READ_TIMEOUT` (`STORAGE_BODY_READ_TIMEOUT` on `/storage/v1`) |
 | 503 | `service_unavailable` | | the service could not be reached, or closed the connection; the message names its prefix. A service can also answer 503 itself, with its own code |
-| 504 | `gateway_timeout` | | the service did not start its answer within `UPSTREAM_TIMEOUT`; it may have done what was asked, so check before sending a write again |
+| 504 | `gateway_timeout` | | the service did not start its answer within `UPSTREAM_TIMEOUT` (`STORAGE_UPSTREAM_TIMEOUT` on `/storage/v1`); it may have done what was asked, so check before sending a write again |
 
 The log line `upstream request failed` gives the code in `answer`, with the request ID and the cause.
 
@@ -132,6 +132,7 @@ A token's signature is checked before its expiry: a forged token never gets `tok
 | `BODY_READ_TIMEOUT` | `30s` | How long a client may take to send a request body, counted from the start of the request, on every route but storage; beyond it, 408 `request_timeout`. See `UPSTREAM_TIMEOUT` for the answer |
 | `STORAGE_BODY_READ_TIMEOUT` | `1h` | Same on `/storage/v1`, longer for file uploads: raise it if your users upload large files over slow links |
 | `UPSTREAM_TIMEOUT` | `3m` | How long a service may take to start its answer, once it has the whole request; beyond it, 504 `gateway_timeout`. An answer that has started, a download or a WebSocket for example, has no time limit. Keep it above meta's `QUERY_TIMEOUT` (2 minutes by default), or long queries of the SQL editor get this error instead of their own |
+| `STORAGE_UPSTREAM_TIMEOUT` | `1h` | Same on `/storage/v1`: when the files are in a bucket, storage answers an upload or a copy only once the whole file is there, and gives itself 50 minutes to send it. Keep it above that, or a large file fails with 504. A reverse proxy in front of the gateway may have a shorter limit of its own |
 | `TRUSTED_PROXIES` | none | Reverse proxies in front of the gateway, as IP addresses or CIDR ranges, comma-separated (`172.16.0.0/12,fd00::/8`); see [Behind a reverse proxy](#behind-a-reverse-proxy) |
 | `CORS_ALLOWED_ORIGINS` | none | Allowed origins, comma-separated; `*` for all |
 | `CORS_ALLOWED_HEADERS` | none | Request headers of your applications that browsers may send, on top of Baseveo's own, comma-separated: `X-Idempotency-Key` for example |

@@ -91,6 +91,9 @@ type Config struct {
 	// UpstreamTimeout is how long a service may take to start its answer, once it has the
 	// whole request.
 	UpstreamTimeout time.Duration
+	// StorageUpstreamTimeout is the same for storage, longer because it sends the uploads to a
+	// remote store before it answers.
+	StorageUpstreamTimeout time.Duration
 }
 
 // Port returns the port the service listens on. It needs no other setting, for the healthcheck
@@ -160,6 +163,10 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	// The default lets meta end its longest request, QUERY_TIMEOUT (2 minutes by default), and
 	// answer its own error.
 	settings.UpstreamTimeout, err = positiveDurationOr(lookup, "UPSTREAM_TIMEOUT", 3*time.Minute)
+	collect(err)
+	// The default lets storage give up first, after 50 minutes (uploadTimeout in baseveo-storage),
+	// and answer its own error.
+	settings.StorageUpstreamTimeout, err = positiveDurationOr(lookup, "STORAGE_UPSTREAM_TIMEOUT", time.Hour)
 	collect(err)
 
 	var secrets []namedSecret

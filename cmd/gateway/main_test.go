@@ -30,6 +30,11 @@ const (
 // startGateway serves the routes of profile over the loopback, every service being upstream.
 func startGateway(t *testing.T, profile config.Profile, upstream string, timeout time.Duration) string {
 	t.Helper()
+	return startGatewayWithStorageTimeout(t, profile, upstream, timeout, timeout)
+}
+
+func startGatewayWithStorageTimeout(t *testing.T, profile config.Profile, upstream string, timeout, storageTimeout time.Duration) string {
+	t.Helper()
 	address, err := url.Parse(upstream)
 	require.NoError(t, err)
 	transport := proxy.NewTransport(timeout)
@@ -39,6 +44,7 @@ func startGateway(t *testing.T, profile config.Profile, upstream string, timeout
 			Profile:         profile,
 			Upstreams:       config.Upstreams{Auth: address, Rest: address, Realtime: address, Storage: address, Meta: address, Functions: address},
 			BodyReadTimeout: 200 * time.Millisecond, StorageBodyReadTimeout: 200 * time.Millisecond,
+			StorageUpstreamTimeout: storageTimeout,
 		}),
 		APIKeys:        apikey.NewKeys(anonKey, serviceRoleKey),
 		Limiter:        ratelimit.New(1000, time.Now),
@@ -138,6 +144,51 @@ func TestAServiceThatNeverAnswersTimesOutAndIsLetGo(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the connection to the service is still open")
 	}
+}
+
+func TestStorageHasMoreTimeToAnswerThanTheOthers(t *testing.T) {
+	slow := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		_, _ = io.Copy(io.Discard, request.Body)
+		select {
+		case <-request.Context().Done():
+		case <-time.After(300 * time.Millisecond):
+			_, _ = io.WriteString(writer, "{}")
+		}
+	}))
+	t.Cleanup(slow.Close)
+	gateway := startGatewayWithStorageTimeout(t, config.ProfileFull, slow.URL, 100*time.Millisecond, 5*time.Second)
+	tests := map[string]int{
+		// An upload, and a copy, which sends the file to the bucket again.
+		"/storage/v1/object/videos/large.mp4": http.StatusOK,
+		"/storage/v1/copy":                    http.StatusOK,
+		"/auth/v1/user":                       http.StatusGatewayTimeout,
+		"/rest/v1/todos":                      http.StatusGatewayTimeout,
+	}
+	for path, want := range tests {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, gateway+path, strings.NewReader("contents"))
+			require.NoError(t, err)
+			request.Header.Set("Apikey", anonKey)
+
+			response, err := http.DefaultClient.Do(request)
+
+			require.NoError(t, err)
+			_ = response.Body.Close()
+			assert.Equal(t, want, response.StatusCode)
+		})
+	}
+}
+
+func TestAStoppedStorageIsReportedAtOnce(t *testing.T) {
+	stopped := httptest.NewServer(http.NotFoundHandler())
+	stopped.Close()
+	gateway := startGatewayWithStorageTimeout(t, config.ProfileFull, stopped.URL, time.Second, time.Hour)
+
+	status, body := get(t, gateway+"/storage/v1/bucket", anonKey)
+
+	assert.Equal(t, http.StatusServiceUnavailable, status)
+	assert.Equal(t, "service_unavailable", body.Error)
 }
 
 func TestAClientTooSlowIsNotTakenForAServiceTooSlow(t *testing.T) {

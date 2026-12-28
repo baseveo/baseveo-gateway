@@ -66,6 +66,7 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	assert.Equal(t, 30*time.Second, settings.BodyReadTimeout)
 	assert.Equal(t, time.Hour, settings.StorageBodyReadTimeout)
 	assert.Equal(t, 3*time.Minute, settings.UpstreamTimeout)
+	assert.Equal(t, time.Hour, settings.StorageUpstreamTimeout)
 	assert.Equal(t, config.ProfileFull, settings.Profile)
 	assert.Equal(t, config.ServiceSecrets{
 		Auth:     requiredValues["AUTH_SERVICE_SECRET"],
@@ -182,6 +183,7 @@ func TestLoadReportsEveryProblem(t *testing.T) {
 		{name: "unknown profile and a missing secret", overrides: map[string]string{"BASEVEO_PROFILE": "none", "META_SERVICE_SECRET": ""}, expectedProblem: "META_SERVICE_SECRET must be at least 32 bytes"},
 		{name: "shared secret in a small profile", overrides: map[string]string{"BASEVEO_PROFILE": "api", "REST_SERVICE_SECRET": requiredValues["AUTH_SERVICE_SECRET"]}, expectedProblem: "AUTH_SERVICE_SECRET and REST_SERVICE_SECRET must differ"},
 		{name: "zero upstream timeout", overrides: map[string]string{"UPSTREAM_TIMEOUT": "0s"}, expectedProblem: "UPSTREAM_TIMEOUT must be positive"},
+		{name: "storage upstream timeout without a unit", overrides: map[string]string{"STORAGE_UPSTREAM_TIMEOUT": "60"}, expectedProblem: "STORAGE_UPSTREAM_TIMEOUT"},
 		{name: "zero limit", overrides: map[string]string{"AUTH_RATE_LIMIT_PER_MINUTE": "0"}, expectedProblem: "AUTH_RATE_LIMIT_PER_MINUTE must be positive"},
 	}
 

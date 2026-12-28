@@ -101,6 +101,9 @@ type Route struct {
 	// open. Zero means no limit. Requests without a body, WebSocket handshakes included, get no
 	// deadline, so a connection taken over for a WebSocket never carries one.
 	BodyReadTimeout time.Duration
+	// Transport replaces the Transport of the Dependencies, for a service that may take longer to
+	// answer; nil keeps it.
+	Transport http.RoundTripper
 }
 
 // RateLimiter decides whether a client may send one more request.
@@ -178,7 +181,11 @@ type compiledRoute struct {
 func New(dependencies Dependencies) *Handler {
 	handler := &Handler{dependencies: dependencies}
 	for _, route := range dependencies.Routes {
-		handler.routes = append(handler.routes, compiledRoute{Route: route, proxy: newReverseProxy(route, dependencies.Transport)})
+		transport := dependencies.Transport
+		if route.Transport != nil {
+			transport = route.Transport
+		}
+		handler.routes = append(handler.routes, compiledRoute{Route: route, proxy: newReverseProxy(route, transport)})
 	}
 	return handler
 }
