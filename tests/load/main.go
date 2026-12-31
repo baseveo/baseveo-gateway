@@ -105,7 +105,10 @@ func run(ctx context.Context) error {
 	}{{"store the sessions", seed}, {"long run", longRun}, {"sign-outs during requests", revocations}, {"sign-outs with an open socket", sockets}} {
 		fmt.Printf("%s %s\n", time.Now().Format(time.TimeOnly), part.name)
 		if err := part.run(ctx, target, chosen, &result); err != nil {
-			return fmt.Errorf("%s: %w", part.name, err)
+			// What was measured before is worth keeping.
+			err = fmt.Errorf("%s: %w", part.name, err)
+			result.Finished, result.Missed = time.Now().UTC(), append(result.Missed, err.Error())
+			return errors.Join(err, write(chosen.report, result))
 		}
 	}
 	result.Finished = time.Now().UTC()
