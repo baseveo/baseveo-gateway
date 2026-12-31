@@ -43,6 +43,7 @@ type report struct {
 	Metrics  map[string]int64        `json:"metrics"`
 	Samples  map[string]distribution `json:"samples"`
 	Statuses map[string]int          `json:"statuses"`
+	Periods  []periodResult          `json:"periods"`
 	Database json.RawMessage         `json:"database"`
 	Watched  []observation           `json:"watched,omitempty"`
 	Missed   []string                `json:"missed"`

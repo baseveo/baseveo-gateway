@@ -9,15 +9,29 @@ import (
 )
 
 func TestDistributionRoundsUp(t *testing.T) {
-	durations := make([]time.Duration, 0, 200)
+	durations := make([]uint32, 0, 200)
 	for index := 200; index > 0; index-- {
-		durations = append(durations, time.Duration(index)*time.Millisecond+time.Nanosecond)
+		durations = append(durations, microseconds(time.Duration(index)*time.Millisecond+time.Nanosecond))
 	}
 
 	got := distributionOf(durations)
 
 	assert.Equal(t, distribution{Count: 200, P50: 100_001, P95: 190_001, P99: 198_001, Max: 200_001}, got)
 	assert.Equal(t, distribution{}, distributionOf(nil))
+}
+
+func TestThePeriodsAddUp(t *testing.T) {
+	total := totals{durations: map[kind][]uint32{}, statuses: map[int]int{}}
+	fast := total.add([]sending{{duration: time.Millisecond, status: 200}, {status: 503}})
+	slow := total.add([]sending{{duration: 9 * time.Millisecond, status: 200}, {status: 200, wrong: true}, {status: 0}})
+	result := report{Metrics: map[string]int64{}, Samples: map[string]distribution{}, Statuses: map[string]int{}}
+	total.judge(options{duration: 2 * time.Second}, &result)
+
+	assert.Equal(t, []int64{1_000, 9_000}, []int64{fast.Check.Max, slow.Check.Max})
+	assert.Equal(t, []int{1, 0, 1, 1}, []int{fast.Internal, fast.Wrong, slow.Internal, slow.Wrong})
+	assert.Equal(t, distribution{Count: 2, P50: 1_000, P95: 9_000, P99: 9_000, Max: 9_000}, result.Samples["check"])
+	assert.Equal(t, map[string]int{"200": 3, "503": 1, "0": 1}, result.Statuses)
+	assert.Equal(t, int64(400_000), result.Metrics["internal_errors_ppm"])
 }
 
 func TestABudgetIsMissedWhenItIsExceededOrNotMeasured(t *testing.T) {

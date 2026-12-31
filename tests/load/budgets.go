@@ -66,15 +66,21 @@ type distribution struct {
 	Max   int64 `json:"max_us"`
 }
 
-func distributionOf(durations []time.Duration) distribution {
+// microseconds rounds up, so that a result never looks better than it is. A request of over an hour
+// does not exist: the client gives up long before.
+func microseconds(duration time.Duration) uint32 {
+	return uint32(min(math.Ceil(float64(max(0, duration))/float64(time.Microsecond)), math.MaxUint32))
+}
+
+// distributionOf sorts durations, in microseconds.
+func distributionOf(durations []uint32) distribution {
 	if len(durations) == 0 {
 		return distribution{}
 	}
 	slices.Sort(durations)
-	// The nearest rank, rounded up: a result never looks better than it is.
+	// The nearest rank, rounded up.
 	at := func(share float64) int64 {
-		rank := max(1, int(math.Ceil(share*float64(len(durations)))))
-		return int64(math.Ceil(float64(durations[rank-1]) / float64(time.Microsecond)))
+		return int64(durations[max(1, int(math.Ceil(share*float64(len(durations)))))-1])
 	}
 	return distribution{Count: len(durations), P50: at(.5), P95: at(.95), P99: at(.99), Max: at(1)}
 }
