@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -257,6 +258,9 @@ func watch(ctx context.Context, command string) []observation {
 			output = err.Error()
 		}
 		kept = append(kept, observation{At: time.Now().UTC(), Output: output})
+		if len(kept)%int(period/time.Minute) == 1 {
+			fmt.Printf("  %s\n", strings.ReplaceAll(strings.TrimSpace(output), "\n", "; "))
+		}
 		select {
 		case <-ctx.Done():
 			return kept

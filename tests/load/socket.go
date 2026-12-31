@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sync"
 	"time"
 )
@@ -162,25 +163,33 @@ type watched struct {
 	err                error
 }
 
+// together is how many pages are open at once. Each one adds rows and somebody to check every row
+// for, so realtime does 100 times the work for 10 times the pages: with 200 it was too far behind to
+// send any row before the sign-outs.
+const together = 20
+
 // sockets signs users out while their page receives their rows live, beside the usual requests.
 func sockets(ctx context.Context, target *project, chosen options, result *report) error {
-	leaving := target.users[chosen.users+chosen.rounds:]
-	seen := make([]watched, len(leaving))
-	inserting, stop := context.WithCancel(ctx)
-	defer stop()
-	var failure error
-	flow(ctx, target, chosen, 20*time.Second, func() {
-		var writer, pages sync.WaitGroup
-		writer.Go(func() { failure = insertRows(inserting, target, leaving) })
-		for index, owner := range leaving {
-			pages.Go(func() { seen[index] = follow(ctx, target, owner) })
-		}
-		pages.Wait()
+	var seen []watched
+	for leaving := range slices.Chunk(target.users[chosen.users+chosen.rounds:], together) {
+		group := make([]watched, len(leaving))
+		inserting, stop := context.WithCancel(ctx)
+		var failure error
+		flow(ctx, target, chosen, 10*time.Second, func() {
+			var writer, pages sync.WaitGroup
+			writer.Go(func() { failure = insertRows(inserting, target, leaving) })
+			for index, owner := range leaving {
+				pages.Go(func() { group[index] = follow(ctx, target, owner) })
+			}
+			pages.Wait()
+			stop()
+			writer.Wait()
+		})
 		stop()
-		writer.Wait()
-	})
-	if err := errors.Join(ctx.Err(), failure); err != nil {
-		return err
+		if err := errors.Join(ctx.Err(), failure); err != nil {
+			return err
+		}
+		seen = append(seen, group...)
 	}
 
 	var slowest, last time.Duration
