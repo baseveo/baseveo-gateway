@@ -132,6 +132,10 @@ func TestABadCredentialNeverReachesAFunction(t *testing.T) {
 		{name: "deploy key in the URL", path: "/admin/functions?apikey=" + deployKey, expected: "invalid_api_key"},
 		{name: "deploy key and a user", path: "/admin/functions", headers: map[string]string{"Apikey": deployKey, "Authorization": "Bearer " + expired}, expected: "invalid_token"},
 		{name: "session without key", path: "/hello", headers: map[string]string{"Authorization": "Bearer " + credential}, expected: "invalid_api_key"},
+		{name: "session without key nor Bearer", path: "/hello", headers: map[string]string{"Authorization": credential}, expected: "invalid_api_key"},
+		{name: "session without Bearer", path: "/hello", headers: map[string]string{"Apikey": anonKey, "Authorization": credential}, expected: "invalid_api_key"},
+		{name: "session with another scheme", path: "/hello", headers: map[string]string{"Apikey": anonKey, "Authorization": "bearer  " + credential}, expected: "invalid_api_key"},
+		{name: "service key without Bearer", path: "/hello", headers: map[string]string{"Apikey": anonKey, "Authorization": serviceRoleKey}, expected: "invalid_api_key"},
 		{name: "service key in the URL", path: "/hello?apikey=" + serviceRoleKey, expected: "invalid_api_key"},
 		{name: "administration without key", path: "/admin/functions", expected: "invalid_api_key"},
 		{name: "administration through another path", path: "/hello/../admin/functions", expected: "invalid_api_key"},
@@ -150,6 +154,19 @@ func TestABadCredentialNeverReachesAFunction(t *testing.T) {
 			assert.Zero(t, transport.count())
 		})
 	}
+}
+
+func TestARepeatedAuthorizationHidesNoCredential(t *testing.T) {
+	transport := &recordingTransport{}
+	request := newRequest(t, http.MethodGet, "/functions/v1/hello", map[string]string{
+		"Apikey": anonKey, "Authorization": "Bearer " + userToken(t, signingKey, now.Add(time.Minute)),
+	})
+	request.Header.Add("Authorization", "Bearer "+credential)
+
+	recorder := serve(newFunctionsGateway(transport, nil), request)
+
+	assert.Equal(t, http.StatusUnauthorized, recorder.Code)
+	assert.Zero(t, transport.count())
 }
 
 func TestAFunctionGetsAShortTokenInPlaceOfASession(t *testing.T) {

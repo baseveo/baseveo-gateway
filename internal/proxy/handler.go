@@ -288,6 +288,17 @@ func (handler *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 			// visitor who is not signed in.
 			bearer, present = "", true
 		}
+		if values := request.Header.Values("Authorization"); route.RunsFunctions && len(values) > 0 {
+			// Only a value read below is checked or replaced: the others would reach the function.
+			unread := values[1:]
+			if !present {
+				unread = values
+			}
+			if handler.holdsCredential(unread) {
+				refuseStrayCredential(writer)
+				return
+			}
+		}
 		switch {
 		case !present:
 		case bearer == presentedKey:
@@ -505,6 +516,12 @@ func newReverseProxy(route Route, transport http.RoundTripper) *httputil.Reverse
 		ModifyResponse: func(response *http.Response) error {
 			// The gateway's ID is already in the answer; a service's own would make two.
 			response.Header.Del(RequestIDHeader)
+			// Made for the user of a session: no cache in between may keep it. A service that says
+			// otherwise, as storage does for a file, knows better.
+			sent := response.Request.Header
+			if sent.Get(ApplicationHeader) != "" && sent.Get(UserIDHeader) != "" && response.Header.Get("Cache-Control") == "" {
+				response.Header.Set("Cache-Control", "private, no-store")
+			}
 			return nil
 		},
 		ErrorHandler: func(writer http.ResponseWriter, request *http.Request, err error) {
