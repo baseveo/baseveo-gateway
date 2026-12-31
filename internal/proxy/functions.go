@@ -91,16 +91,33 @@ func (handler *Handler) identifyDeployKey(route Route, request *http.Request, cl
 // may sign its calls there. It answers, and reports false, when the header holds a credential of
 // this project, which must not reach a function.
 func (handler *Handler) acceptKeylessCall(writer http.ResponseWriter, request *http.Request) bool {
-	_, value, _ := strings.Cut(request.Header.Get("Authorization"), " ")
-	value = strings.TrimSpace(value)
-	_, isKey := handler.dependencies.APIKeys.Identify(value)
-	_, isDeployKey := handler.dependencies.DeployKeys.Identify(value)
-	if !isKey && !isDeployKey && !strings.HasPrefix(value, session.CredentialPrefix) {
+	if !handler.holdsCredential(request.Header.Values("Authorization")) {
 		return true
 	}
+	refuseStrayCredential(writer)
+	return false
+}
+
+// refuseStrayCredential answers a call to a function that sends a credential of this project where
+// it would be forwarded as it is.
+func refuseStrayCredential(writer http.ResponseWriter) {
 	httperror.Write(writer, http.StatusUnauthorized, httperror.Response{
 		Error: "invalid_api_key", Reason: "missing_api_key", Parameter: "apikey",
-		Message: "a credential of this project needs its API key next to it, in the apikey header",
+		Message: "send the API key in the apikey header, and any other credential of this project once, as Authorization: Bearer",
 	})
+}
+
+// holdsCredential looks at every word of every value: a caller who forgets the scheme, or repeats
+// the header, must not hand their credential to a function either.
+func (handler *Handler) holdsCredential(values []string) bool {
+	for _, value := range values {
+		for word := range strings.FieldsSeq(value) {
+			_, isKey := handler.dependencies.APIKeys.Identify(word)
+			_, isDeployKey := handler.dependencies.DeployKeys.Identify(word)
+			if isKey || isDeployKey || strings.HasPrefix(word, session.CredentialPrefix) {
+				return true
+			}
+		}
+	}
 	return false
 }

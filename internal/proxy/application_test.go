@@ -58,7 +58,7 @@ func signedIn() *fakeSessions {
 	return &fakeSessions{claims: `{"sub":"user-1","session_id":"session-1","role":"authenticated","aal":"aal2","app_metadata":{"plan":"pro"}}`}
 }
 
-func newApplicationGateway(transport *recordingTransport, sessions proxy.SessionChecker) *proxy.Handler {
+func newApplicationGateway(transport http.RoundTripper, sessions proxy.SessionChecker) *proxy.Handler {
 	clock := func() time.Time { return now }
 	return proxy.New(proxy.Dependencies{
 		Routes: []proxy.Route{
@@ -142,6 +142,41 @@ func TestEveryRequestIsCheckedAgain(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, first.Code)
 	assertRefused(t, second, http.StatusUnauthorized, errorAnswer{Error: "invalid_session", Reason: "session_revoked"})
+}
+
+// cachingTransport answers with cacheControl, as a service that chose its own.
+type cachingTransport struct {
+	recordingTransport
+	cacheControl string
+}
+
+func (transport *cachingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := transport.recordingTransport.RoundTrip(request)
+	if err == nil && transport.cacheControl != "" {
+		response.Header.Set("Cache-Control", transport.cacheControl)
+	}
+	return response, err
+}
+
+func TestNoCacheKeepsTheAnswerToASession(t *testing.T) {
+	tests := []struct {
+		name, fromService, expected string
+		headers                     map[string]string
+	}{
+		{name: "session", headers: fromApplication(nil), expected: "private, no-store"},
+		{name: "session, and a service that chose", headers: fromApplication(nil), fromService: "max-age=60", expected: "max-age=60"},
+		{name: "visitor who is not signed in", headers: fromApplication(map[string]string{"Authorization": ""}), expected: ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			gateway := newApplicationGateway(&cachingTransport{cacheControl: test.fromService}, signedIn())
+
+			recorder := serve(gateway, newRequest(t, http.MethodGet, "/rest/v1/todos", test.headers))
+
+			assert.Equal(t, http.StatusOK, recorder.Code)
+			assert.Equal(t, test.expected, recorder.Header().Get("Cache-Control"))
+		})
+	}
 }
 
 func TestAVisitorWhoIsNotSignedInIsAnon(t *testing.T) {
