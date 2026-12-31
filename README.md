@@ -168,6 +168,22 @@ make check
 
 Runs golangci-lint, the tests (with the race detector) then the build. The proxy tests replace the services with a fake HTTP transport: no network.
 
+### Measuring the budgets of server-rendered sessions
+
+`tests/load` measures the budgets of the session contract through the gateway, and ends with 1 if one is missed or was not measured: the session check, 1,000 requests per second for an hour with a million stored sessions, what each check reads and writes in PostgreSQL, and what a session can still do after its sign-out. Its report has the metrics of the release policy, the versions and the command.
+
+1. Install the released images on a machine of its own, as the README of `baseveo-infra` says, with an application in `SSR_APPLICATION_KEYS`. In a Compose file added for this only, publish the gateway on the address of the private network. Set `SSR_APPLICATION_RATE_LIMIT_PER_MINUTE=600000`: all the requests come from one application, and the default is exactly 1,000 per second.
+2. From another machine of the same network, with `ssh` access to the first one:
+
+```bash
+export URL=http://10.0.0.2:8000 ANON_KEY=... SERVICE_ROLE_KEY=... APPLICATION_KEY=...
+go run ./tests/load -report report.json \
+  -sql "ssh root@10.0.0.2 docker exec -i baseveo-postgres-1 psql -U baseveo -d baseveo" \
+  -watch "ssh root@10.0.0.2 docker stats --no-stream"
+```
+
+It takes a little over an hour, and refuses a database that already has users. The times include the gateway and the network between the two machines, so they are never better than what the contract counts. To try it on one machine in about two minutes, from the folder that holds the checkouts: `BASEVEO_VERSION=v... python3 baseveo-infra/compose/check-ssr.py sh -c 'cd baseveo-gateway && go run ./tests/load -trial -duration 40s -sql "docker exec -i $POSTGRES_CONTAINER psql -U baseveo -d baseveo"'`.
+
 ## Known limitations
 
 - Counters live in memory: with several gateway instances, each applies its own limit.
