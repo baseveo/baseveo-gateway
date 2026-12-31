@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -129,9 +130,18 @@ func longRun(ctx context.Context, target *project, chosen options, result *repor
 	}
 	var activity string
 	var failure error
-	sent := flow(ctx, target, chosen, chosen.duration, func() {
+	beside.Go(func() {
 		activity, failure = target.database(ctx, fmt.Sprintf(sampleActivity, int(chosen.duration.Seconds())))
 	})
+	total := totals{durations: map[kind][]uint32{}, statuses: map[int]int{}}
+	for left := chosen.duration; left > 0 && ctx.Err() == nil; left -= period {
+		lasting := min(period, left)
+		begun := time.Now().UTC()
+		part := total.add(flow(ctx, target, chosen, lasting, nil))
+		part.At, part.Seconds = begun, int(lasting.Seconds())
+		result.Periods = append(result.Periods, part)
+		fmt.Printf("  %s %s\n", begun.Format(time.TimeOnly), part)
+	}
 	stop()
 	beside.Wait()
 	if err := errors.Join(ctx.Err(), failure); err != nil {
@@ -150,8 +160,8 @@ func longRun(ctx context.Context, target *project, chosen options, result *repor
 	}
 	result.Database = json.RawMessage(`{"activity":` + activity + `,"auth":` + counted + `}`)
 
-	judge(sent, chosen, result)
-	checks := int64(len(sent))
+	total.judge(chosen, result)
+	checks := int64(total.count)
 	result.Metrics["reads_per_1000_checks"] = (statements.Reads*1_000 + checks/2) / checks
 	perSession := int64(chosen.duration/(5*time.Minute)) + 1
 	result.Metrics["excess_last_use_writes"] = max(0, statements.LastUseWrites-perSession*int64(chosen.users))
@@ -159,39 +169,78 @@ func longRun(ctx context.Context, target *project, chosen options, result *repor
 	return nil
 }
 
-// judge turns the requests of the long run into metrics.
-func judge(sent []sending, chosen options, result *report) {
-	durations := map[kind][]time.Duration{}
-	late := make([]time.Duration, 0, len(sent))
-	succeeded, internal, wrong := 0, 0, 0
+// period separates the long run into parts: what a leak does shows from one to the next, and a day
+// of requests is never held whole. The requests of one are all answered before the next begins.
+const period = 10 * time.Minute
+
+// totals adds up the requests of the long run. Durations are in microseconds.
+type totals struct {
+	count, succeeded, internal, wrong int
+	durations                         map[kind][]uint32
+	late                              []uint32
+	statuses                          map[int]int
+}
+
+// periodResult is what one part of the long run gave.
+type periodResult struct {
+	At       time.Time    `json:"at"`
+	Seconds  int          `json:"seconds"`
+	Requests int          `json:"requests"`
+	Internal int          `json:"internal_errors"`
+	Wrong    int          `json:"wrong_answers"`
+	Check    distribution `json:"check"`
+	Rows     distribution `json:"rows"`
+}
+
+func (part periodResult) String() string {
+	return fmt.Sprintf("%d requests, %d internal errors, %d wrong answers; check: %s; rows: %s",
+		part.Requests, part.Internal, part.Wrong, part.Check, part.Rows)
+}
+
+func (total *totals) add(sent []sending) periodResult {
+	first := map[kind]int{check: len(total.durations[check]), page: len(total.durations[page])}
+	internal, wrong := total.internal, total.wrong
 	for _, one := range sent {
-		late = append(late, one.late)
-		result.Statuses[strconv.Itoa(int(one.status))]++
+		total.late = append(total.late, microseconds(one.late))
+		total.statuses[int(one.status)]++
 		switch {
 		case one.wrong:
-			wrong++
+			total.wrong++
 		case one.status == http.StatusOK:
-			succeeded++
-			durations[one.kind] = append(durations[one.kind], one.duration)
+			total.succeeded++
+			total.durations[one.kind] = append(total.durations[one.kind], microseconds(one.duration))
 		case one.status == 0 || one.status >= http.StatusInternalServerError:
-			internal++
+			total.internal++
 		}
 	}
-	for asked, measured := range durations {
+	total.count += len(sent)
+	// Copies: the order of all the durations is not that of one period.
+	of := func(asked kind) distribution {
+		return distributionOf(slices.Clone(total.durations[asked][first[asked]:]))
+	}
+	return periodResult{Requests: len(sent), Internal: total.internal - internal, Wrong: total.wrong - wrong, Check: of(check), Rows: of(page)}
+}
+
+// judge turns the requests of the long run into metrics.
+func (total *totals) judge(chosen options, result *report) {
+	for asked, measured := range total.durations {
 		result.Samples[kindNames[asked]] = distributionOf(measured)
 		fmt.Printf("  %s: %s\n", kindNames[asked], result.Samples[kindNames[asked]])
 	}
 	// How late this tool sent the requests: when it is not far below the budgets, the client is
 	// too small for the rate, and the run judges nothing.
-	result.Samples["client_late"] = distributionOf(late)
+	result.Samples["client_late"] = distributionOf(total.late)
+	for status, count := range total.statuses {
+		result.Statuses[strconv.Itoa(status)] = count
+	}
 	seconds := int64(chosen.duration.Seconds())
 	result.Metrics["p95_us"], result.Metrics["p99_us"] = result.Samples["check"].P95, result.Samples["check"].P99
 	result.Metrics["seconds"] = seconds
-	result.Metrics["successful_rps"] = int64(succeeded) / seconds
+	result.Metrics["successful_rps"] = int64(total.succeeded) / seconds
 	// Rounded up: one error in a short run is not none.
-	result.Metrics["internal_errors_ppm"] = (int64(internal)*1_000_000 + int64(len(sent)) - 1) / int64(len(sent))
-	result.Metrics["wrong_answers"] = int64(wrong)
-	fmt.Printf("  %d requests by status (0: no answer): %v; sent late: %s\n", len(sent), result.Statuses, result.Samples["client_late"])
+	result.Metrics["internal_errors_ppm"] = (int64(total.internal)*1_000_000 + int64(total.count) - 1) / int64(total.count)
+	result.Metrics["wrong_answers"] = int64(total.wrong)
+	fmt.Printf("  %d requests by status (0: no answer): %v; sent late: %s\n", total.count, result.Statuses, result.Samples["client_late"])
 }
 
 // watch keeps the output of a command, now and then every minute.
