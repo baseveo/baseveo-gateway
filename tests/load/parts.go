@@ -86,7 +86,8 @@ func flow(ctx context.Context, target *project, chosen options, duration time.Du
 }
 
 // sampleActivity looks at the connections twice a second, for as long as the run: a new connection
-// for each look would weigh on what is measured.
+// for each look would weigh on what is measured. It commits each look: a transaction as long as the
+// run keeps PostgreSQL from deleting any WAL since its start, 11 MB a minute here, and dead rows.
 const sampleActivity = `
 CREATE TEMPORARY TABLE samples (connections int, active int, waiting int, for_auth int);
 DO $$
@@ -97,6 +98,7 @@ BEGIN
 		INSERT INTO samples SELECT count(*), count(*) FILTER (WHERE state = 'active'),
 			count(*) FILTER (WHERE wait_event_type = 'Lock'), count(*) FILTER (WHERE usename = 'baseveo_auth')
 			FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid();
+		COMMIT;
 		PERFORM pg_sleep(0.5);
 	END LOOP;
 END $$;
